@@ -633,6 +633,9 @@
       },
       stop() {
         requestStop();
+        // The panel is going away: abandon a folder read too, instead of
+        // paging up to MAX_ENTRIES items for a panel nobody can see.
+        indexToken += 1;
       },
     };
   }

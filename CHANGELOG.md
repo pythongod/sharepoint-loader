@@ -4,7 +4,7 @@ All notable changes to SharePoint Loader. The text above each version's
 **Details** section is what the extension shows on its options page; the
 details below it are for people working on the code.
 
-## 0.6.0 — 2026-09-08
+## 0.6.0 — 2026-12-25
 
 The panel can now **find an item by name** in the folder you are looking at.
 Type a few letters and the matches appear as links: click one to open the
@@ -38,8 +38,12 @@ Escape to clear.
   encodes by hand: `URLSearchParams.set` writes a space as `+`, which
   SharePoint reads as a literal plus in a folder path.
 - Search reports on its own line in the panel, so a search and a scroll in
-  flight at once do not overwrite each other's status. It also does not share
-  the Stop button's cancel flag, which stays set after a stop.
+  flight at once do not overwrite each other's status. It stops on its own
+  token rather than the Stop button, which only applies to a scroll; closing
+  the panel abandons a folder read as well.
+- A panel run is one explicit phase (`idle`, `running`, `stopping`) instead of
+  two flags. A **Load full list** that fails now reports the error and
+  re-enables the buttons instead of leaving the panel stuck.
 - Export CSV / JSON stays hidden behind `SHOW_EXPORT`.
 
 ## 0.5.0 — 2026-08-14

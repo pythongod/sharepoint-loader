@@ -2,7 +2,7 @@
 
 **Extension name:** SharePoint Loader  
 **Extension ID:** Assigned by the Chrome Web Store  
-**Last updated:** 2026-09-08
+**Last updated:** 2026-12-25
 
 ## 1. Single purpose
 
@@ -115,7 +115,7 @@ Enter that URL in the Developer Dashboard's privacy-policy field.
 The published wording follows; keep the two in step when either changes.
 
 > **SharePoint Loader Privacy Policy**  
-> Last updated: September 8, 2026
+> Last updated: December 25, 2026
 >
 > SharePoint Loader has one purpose: to give you the complete contents of the
 > SharePoint list you are viewing — loading every item into the page, and
