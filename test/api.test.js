@@ -168,6 +168,22 @@ test('waits the server-requested delay after a 429 and retries', async () => {
   assert.deepStrictEqual(page.rows, [{ ID: '1' }]);
 });
 
+test('caps an extreme Retry-After so the panel cannot freeze for hours', async () => {
+  const waited = [];
+  const { client } = build(
+    [
+      digest,
+      jsonResponse({}, { status: 429, headers: { 'retry-after': '7200' } }),
+      jsonResponse({ Row: [] }),
+    ],
+    { sleep: async (ms) => waited.push(ms) }
+  );
+
+  await client.listPage({});
+
+  assert.deepStrictEqual(waited, [60_000]);
+});
+
 test('backs off without a Retry-After header', async () => {
   const waited = [];
   const { client } = build(
@@ -179,6 +195,47 @@ test('backs off without a Retry-After header', async () => {
 
   assert.strictEqual(waited.length, 1);
   assert.ok(waited[0] > 0);
+});
+
+test('rejects a contextinfo response that omits the form digest', async () => {
+  const { client } = build([jsonResponse({ FormDigestTimeoutSeconds: 1800 })]);
+
+  await assert.rejects(client.listPage({}), (error) => {
+    assert.strictEqual(error.kind, 'failed');
+    assert.match(error.message, /form digest/i);
+
+    return true;
+  });
+});
+
+test('falls back to last-ID paging when a full page has no NextHref', async () => {
+  const rows = Array.from({ length: 2 }, (_, index) => ({ ID: String(index + 1) }));
+  const { client } = build([digest, jsonResponse({ Row: rows })]);
+
+  const page = await client.listPage({ pageSize: 2 });
+
+  assert.strictEqual(page.nextPaging, 'Paged=TRUE&p_ID=2');
+});
+
+test('does not invent paging when a short page has no NextHref', async () => {
+  const { client } = build([digest, jsonResponse({ Row: [{ ID: '1' }] })]);
+
+  const page = await client.listPage({ pageSize: 500 });
+
+  assert.strictEqual(page.nextPaging, null);
+});
+
+test('keeps a positive digest cache lifetime when the server timeout is short', async () => {
+  const shortDigest = jsonResponse({
+    FormDigestValue: 'digest-short',
+    FormDigestTimeoutSeconds: 30,
+  });
+  const { calls, client } = build([shortDigest, jsonResponse({ Row: [] })]);
+
+  await client.listPage({});
+  await client.listPage({});
+
+  assert.strictEqual(calls.filter((call) => call.url.endsWith('/_api/contextinfo')).length, 1);
 });
 
 test('reports an expired session without retrying', async () => {

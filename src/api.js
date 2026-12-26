@@ -9,6 +9,14 @@
 (function (SPL) {
   const MAX_ATTEMPTS = 3;
   const BACKOFF_MS = [1000, 4000];
+  // SharePoint occasionally returns a multi-hour Retry-After. Honouring that
+  // literally freezes the panel for the whole wait; a minute is long enough to
+  // clear ordinary throttling without stranding the user.
+  const MAX_RETRY_AFTER_MS = 60_000;
+  // Keep a cached digest usable for at least this long even when the server
+  // reports a short FormDigestTimeoutSeconds (otherwise timeout-60 is ≤0 and
+  // every request re-fetches the digest).
+  const MIN_DIGEST_TTL_MS = 30_000;
 
   class ApiError extends Error {
     constructor(kind, message) {
@@ -38,9 +46,17 @@
         });
         const body = await response.json();
 
+        if (!body || !body.FormDigestValue) {
+          throw new ApiError('failed', 'SharePoint did not return a form digest.');
+        }
+
         digest = body.FormDigestValue;
-        // Renew a minute early rather than racing the expiry.
-        digestExpiresAt = Date.now() + ((body.FormDigestTimeoutSeconds || 1800) - 60) * 1000;
+        // Renew a minute early rather than racing the expiry, but never cache
+        // for a non-positive duration.
+        const timeoutSeconds = Number(body.FormDigestTimeoutSeconds) || 1800;
+        const ttlMs = Math.max((timeoutSeconds - 60) * 1000, MIN_DIGEST_TTL_MS);
+
+        digestExpiresAt = Date.now() + ttlMs;
 
         return digest;
       }
@@ -127,6 +143,13 @@
           const body = await response.json();
           const page = SPL.rows.fromResponse(body);
 
+          // NextHref is observed behaviour, not documented. When a full page
+          // arrives without it, fall back to the documented last-ID form so a
+          // tenant that omits NextHref still pages rather than stopping early.
+          if (!page.nextPaging && pageSize && page.rows.length >= pageSize) {
+            page.nextPaging = SPL.rows.pagingFromLastRow(page.rows);
+          }
+
           page.columns = withSchema ? SPL.rows.columns(body) : null;
 
           return page;
@@ -137,8 +160,10 @@
 
   function retryDelay(response, attempt) {
     const header = Number(response.headers.get('Retry-After'));
+    const delay =
+      Number.isFinite(header) && header > 0 ? header * 1000 : BACKOFF_MS[attempt];
 
-    return Number.isFinite(header) && header > 0 ? header * 1000 : BACKOFF_MS[attempt];
+    return Math.min(delay, MAX_RETRY_AFTER_MS);
   }
 
   async function failure(response) {

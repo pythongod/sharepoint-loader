@@ -6,9 +6,10 @@
 (function (SPL) {
   const BOM = '﻿';
 
-  // Excel and Sheets evaluate cells beginning with these characters. Exported
-  // SharePoint text must never execute.
-  const formulaStart = /^[=+\-@]/;
+  // Excel and Sheets evaluate cells beginning with these characters (including
+  // tab and carriage return, which some spreadsheet versions also treat as
+  // formula prefixes). Exported SharePoint text must never execute.
+  const formulaStart = /^[=+\-@\t\r]/;
 
   SPL.serialize = {
     csv(options) {

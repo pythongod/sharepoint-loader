@@ -67,6 +67,10 @@ test('prefixes values that Excel would evaluate as a formula', () => {
   assert.strictEqual(csv.chunk([{ LinkFilename: '+SUM(A1)' }]), "'+SUM(A1),\r\n");
   assert.strictEqual(csv.chunk([{ LinkFilename: '-2+3' }]), "'-2+3,\r\n");
   assert.strictEqual(csv.chunk([{ LinkFilename: '@import' }]), "'@import,\r\n");
+  // Tab does not force CSV quoting; the leading apostrophe is enough.
+  assert.strictEqual(csv.chunk([{ LinkFilename: '\t=1+1' }]), "'\t=1+1,\r\n");
+  // A leading CR both needs the formula prefix and forces a quoted field.
+  assert.strictEqual(csv.chunk([{ LinkFilename: '\r=1+1' }]), `"'\r=1+1",\r\n`);
 });
 
 test('leaves ordinary leading characters alone', () => {
