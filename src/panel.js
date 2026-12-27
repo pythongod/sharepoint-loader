@@ -162,8 +162,19 @@
           controller.setContext(next);
         },
         destroy() {
-          controller.stop();
-          host.remove();
+          // Listener removal can throw after the extension context is gone.
+          // Every cleanup step still has to run so the host leaves the page.
+          try {
+            controller.stop();
+          } catch {
+            // Continue with host removal.
+          }
+
+          try {
+            host.remove();
+          } catch {
+            // Already detached.
+          }
         },
       };
     },
@@ -658,9 +669,18 @@
         // paging up to MAX_ENTRIES items for a panel nobody can see.
         indexToken += 1;
 
-        if (onThemeChange && chrome.storage && chrome.storage.onChanged) {
-          chrome.storage.onChanged.removeListener(onThemeChange);
-          onThemeChange = null;
+        const listener = onThemeChange;
+
+        onThemeChange = null;
+
+        if (!listener) return;
+
+        try {
+          if (globalThis.chrome && chrome.storage && chrome.storage.onChanged) {
+            chrome.storage.onChanged.removeListener(listener);
+          }
+        } catch {
+          // The content script may already be orphaned by an extension reload.
         }
       },
     };
