@@ -162,8 +162,19 @@
           controller.setContext(next);
         },
         destroy() {
-          controller.stop();
-          host.remove();
+          // Listener removal can throw after the extension context is gone.
+          // Every cleanup step still has to run so the host leaves the page.
+          try {
+            controller.stop();
+          } catch {
+            // Continue with host removal.
+          }
+
+          try {
+            host.remove();
+          } catch {
+            // Already detached.
+          }
         },
       };
     },
@@ -329,10 +340,19 @@
     });
 
     // Reflect a theme change made on the options page without a reload.
+    // Kept so destroy can detach it — otherwise every remount piles another
+    // listener on chrome.storage and a destroyed host keeps receiving themes.
+    let onThemeChange = null;
+
     if (globalThis.chrome && chrome.storage && chrome.storage.onChanged) {
-      chrome.storage.onChanged.addListener((changes, area) => {
-        if (area === 'sync' && changes.theme) applyTheme(changes.theme.newValue);
-      });
+      onThemeChange = (changes, area) => {
+        if (area !== 'sync' || !changes.theme) return;
+
+        // Route through merge so a corrupt stored value cannot set an unknown
+        // data-theme attribute (load() already does this; onChanged does not).
+        applyTheme(SPL.settings.merge({ theme: changes.theme.newValue }).theme);
+      };
+      chrome.storage.onChanged.addListener(onThemeChange);
     }
 
     view.pill.addEventListener('click', () => {
@@ -347,7 +367,14 @@
     });
 
     view.settings.addEventListener('click', () => {
-      chrome.runtime.sendMessage({ type: 'open-options' });
+      // Reloading the extension orphans this content script; sendMessage then
+      // throws "Extension context invalidated" and would surface as an uncaught
+      // error on an otherwise idle click.
+      try {
+        chrome.runtime.sendMessage({ type: 'open-options' });
+      } catch {
+        setStatus('Reload this page to reconnect the extension.', true);
+      }
     });
 
     view.stop.addEventListener('click', () => {
@@ -392,11 +419,16 @@
 
     async function describe() {
       const leaf = context.listUrl.split('/').filter(Boolean).pop();
+      // listInfo is async; a folder/list change while it is in flight must not
+      // overwrite the subtitle (or isLibrary) for the list now on screen.
+      const token = indexToken;
 
       view.subtitle.textContent = leaf;
 
       try {
         const info = await client().listInfo();
+
+        if (token !== indexToken) return;
 
         // Kept so a search does not have to ask again: whether this is a
         // library or a generic list decides the shape of a result's link.
@@ -636,6 +668,20 @@
         // The panel is going away: abandon a folder read too, instead of
         // paging up to MAX_ENTRIES items for a panel nobody can see.
         indexToken += 1;
+
+        const listener = onThemeChange;
+
+        onThemeChange = null;
+
+        if (!listener) return;
+
+        try {
+          if (globalThis.chrome && chrome.storage && chrome.storage.onChanged) {
+            chrome.storage.onChanged.removeListener(listener);
+          }
+        } catch {
+          // The content script may already be orphaned by an extension reload.
+        }
       },
     };
   }

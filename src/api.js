@@ -9,6 +9,12 @@
 (function (SPL) {
   const MAX_ATTEMPTS = 3;
   const BACKOFF_MS = [1000, 4000];
+  // SharePoint occasionally returns a multi-hour Retry-After. Honouring that
+  // literally freezes the panel for the whole wait; a minute is long enough to
+  // clear ordinary throttling without stranding the user.
+  const MAX_RETRY_AFTER_MS = 60_000;
+  const DEFAULT_DIGEST_TIMEOUT_SECONDS = 1800;
+  const DIGEST_RENEW_EARLY_SECONDS = 60;
 
   class ApiError extends Error {
     constructor(kind, message) {
@@ -38,9 +44,12 @@
         });
         const body = await response.json();
 
+        if (!body || !body.FormDigestValue) {
+          throw new ApiError('failed', 'SharePoint did not return a form digest.');
+        }
+
         digest = body.FormDigestValue;
-        // Renew a minute early rather than racing the expiry.
-        digestExpiresAt = Date.now() + ((body.FormDigestTimeoutSeconds || 1800) - 60) * 1000;
+        digestExpiresAt = Date.now() + digestTtlMs(body.FormDigestTimeoutSeconds);
 
         return digest;
       }
@@ -127,6 +136,16 @@
           const body = await response.json();
           const page = SPL.rows.fromResponse(body);
 
+          // NextHref is observed behaviour, not documented. When a full page
+          // arrives without it, fall back to last-ID paging only when that
+          // continuation can actually advance: the page must be ID-ordered
+          // and the last ID must move past the token we just used. A
+          // Title-sorted view whose length is an exact multiple of the page
+          // size would otherwise repeat the same rows forever.
+          if (!page.nextPaging) {
+            page.nextPaging = fallbackPaging(page.rows, paging, pageSize);
+          }
+
           page.columns = withSchema ? SPL.rows.columns(body) : null;
 
           return page;
@@ -135,10 +154,73 @@
     },
   };
 
+  // Cache a digest only for the server's remaining lifetime, renewing a
+  // minute early. A floor above that lifetime would keep an expired digest
+  // in play; when the server TTL is already inside the renew window, the
+  // next request fetches a fresh digest instead.
+  function digestTtlMs(timeoutSeconds) {
+    const parsed = Number(timeoutSeconds);
+    let serverSeconds = DEFAULT_DIGEST_TIMEOUT_SECONDS;
+
+    if (Number.isFinite(parsed)) {
+      serverSeconds = parsed > 0 ? parsed : 0;
+    }
+
+    const serverTtlMs = serverSeconds * 1000;
+    const earlyMs = Math.max(serverTtlMs - DIGEST_RENEW_EARLY_SECONDS * 1000, 0);
+
+    return Math.min(earlyMs, serverTtlMs);
+  }
+
+  function fallbackPaging(rows, paging, pageSize) {
+    if (!pageSize || !rows || rows.length < pageSize) return null;
+
+    const candidate = SPL.rows.pagingFromLastRow(rows);
+
+    if (!candidate || candidate === paging) return null;
+    if (!isIdOrderedPage(rows)) return null;
+
+    const lastId = Number(rows[rows.length - 1].ID);
+    const previousId = idFromPaging(paging);
+
+    if (previousId !== null && !(lastId > previousId)) return null;
+
+    return candidate;
+  }
+
+  function isIdOrderedPage(rows) {
+    let previous = null;
+
+    for (const row of rows) {
+      const id = Number(row && row.ID);
+
+      if (!Number.isFinite(id)) return false;
+      if (previous !== null && id <= previous) return false;
+
+      previous = id;
+    }
+
+    return rows.length > 0;
+  }
+
+  function idFromPaging(paging) {
+    if (!paging) return null;
+
+    const match = /(?:^|[?&])p_ID=([^&]*)/.exec(String(paging));
+
+    if (!match) return null;
+
+    const id = Number(decodeURIComponent(match[1]));
+
+    return Number.isFinite(id) ? id : null;
+  }
+
   function retryDelay(response, attempt) {
     const header = Number(response.headers.get('Retry-After'));
+    const delay =
+      Number.isFinite(header) && header > 0 ? header * 1000 : BACKOFF_MS[attempt];
 
-    return Number.isFinite(header) && header > 0 ? header * 1000 : BACKOFF_MS[attempt];
+    return Math.min(delay, MAX_RETRY_AFTER_MS);
   }
 
   async function failure(response) {
