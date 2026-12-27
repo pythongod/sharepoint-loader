@@ -224,6 +224,61 @@ test('reports the folder currently being read', async () => {
   assert.deepStrictEqual(folders, ['/docs', '/docs/sub']);
 });
 
+test('stops when a continuation token repeats', async () => {
+  let calls = 0;
+  const api = {
+    async listPage() {
+      calls += 1;
+
+      if (calls > 5) throw new Error('crawl hung on a repeated paging token');
+
+      return {
+        rows: [{ ID: String(calls), FileLeafRef: `item-${calls}` }],
+        nextPaging: 'Paged=TRUE&p_ID=1',
+      };
+    },
+  };
+  const sink = collect();
+
+  const result = await crawl.run({ api, rootFolder: '/docs', onPage: sink.onPage });
+
+  assert.strictEqual(calls, 2);
+  assert.strictEqual(result.found, 2);
+  assert.deepStrictEqual(
+    sink.all().map((row) => row.ID),
+    ['1', '2']
+  );
+});
+
+test('stops without emitting duplicates when a page repeats seen IDs', async () => {
+  let calls = 0;
+  const api = {
+    async listPage() {
+      calls += 1;
+
+      if (calls > 5) throw new Error('crawl hung on duplicate rows');
+
+      return {
+        rows: [
+          { ID: '4', Title: 'A' },
+          { ID: '1', Title: 'B' },
+        ],
+        nextPaging: `Paged=TRUE&p_ID=${calls}`,
+      };
+    },
+  };
+  const sink = collect();
+
+  const result = await crawl.run({ api, rootFolder: '/docs', onPage: sink.onPage });
+
+  assert.strictEqual(calls, 2);
+  assert.strictEqual(result.found, 2);
+  assert.deepStrictEqual(
+    sink.all().map((row) => row.ID),
+    ['4', '1']
+  );
+});
+
 test('accumulates the running total across folders', async () => {
   const api = fakeApi({
     '/docs': [file('/docs', 'a.txt'), folder('/docs', 'sub')],

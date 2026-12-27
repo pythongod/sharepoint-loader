@@ -225,6 +225,30 @@ test('does not invent paging when a short page has no NextHref', async () => {
   assert.strictEqual(page.nextPaging, null);
 });
 
+test('does not invent last-ID paging for a full non-ID-sorted page', async () => {
+  const rows = [
+    { ID: '4', Title: 'A' },
+    { ID: '1', Title: 'B' },
+  ];
+  const { client } = build([digest, jsonResponse({ Row: rows })]);
+
+  const page = await client.listPage({ pageSize: 2 });
+
+  assert.strictEqual(page.nextPaging, null);
+});
+
+test('does not reuse a last-ID token that cannot advance', async () => {
+  const rows = [
+    { ID: '3', Title: 'C' },
+    { ID: '4', Title: 'D' },
+  ];
+  const { client } = build([digest, jsonResponse({ Row: rows })]);
+
+  const page = await client.listPage({ pageSize: 2, paging: 'Paged=TRUE&p_ID=4' });
+
+  assert.strictEqual(page.nextPaging, null);
+});
+
 test('keeps a positive digest cache lifetime when the server timeout is short', async () => {
   const shortDigest = jsonResponse({
     FormDigestValue: 'digest-short',

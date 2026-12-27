@@ -144,10 +144,13 @@
           const page = SPL.rows.fromResponse(body);
 
           // NextHref is observed behaviour, not documented. When a full page
-          // arrives without it, fall back to the documented last-ID form so a
-          // tenant that omits NextHref still pages rather than stopping early.
-          if (!page.nextPaging && pageSize && page.rows.length >= pageSize) {
-            page.nextPaging = SPL.rows.pagingFromLastRow(page.rows);
+          // arrives without it, fall back to last-ID paging only when that
+          // continuation can actually advance: the page must be ID-ordered
+          // and the last ID must move past the token we just used. A
+          // Title-sorted view whose length is an exact multiple of the page
+          // size would otherwise repeat the same rows forever.
+          if (!page.nextPaging) {
+            page.nextPaging = fallbackPaging(page.rows, paging, pageSize);
           }
 
           page.columns = withSchema ? SPL.rows.columns(body) : null;
@@ -157,6 +160,49 @@
       };
     },
   };
+
+  function fallbackPaging(rows, paging, pageSize) {
+    if (!pageSize || !rows || rows.length < pageSize) return null;
+
+    const candidate = SPL.rows.pagingFromLastRow(rows);
+
+    if (!candidate || candidate === paging) return null;
+    if (!isIdOrderedPage(rows)) return null;
+
+    const lastId = Number(rows[rows.length - 1].ID);
+    const previousId = idFromPaging(paging);
+
+    if (previousId !== null && !(lastId > previousId)) return null;
+
+    return candidate;
+  }
+
+  function isIdOrderedPage(rows) {
+    let previous = null;
+
+    for (const row of rows) {
+      const id = Number(row && row.ID);
+
+      if (!Number.isFinite(id)) return false;
+      if (previous !== null && id <= previous) return false;
+
+      previous = id;
+    }
+
+    return rows.length > 0;
+  }
+
+  function idFromPaging(paging) {
+    if (!paging) return null;
+
+    const match = /(?:^|[?&])p_ID=([^&]*)/.exec(String(paging));
+
+    if (!match) return null;
+
+    const id = Number(decodeURIComponent(match[1]));
+
+    return Number.isFinite(id) ? id : null;
+  }
 
   function retryDelay(response, attempt) {
     const header = Number(response.headers.get('Retry-After'));
