@@ -249,12 +249,48 @@ test('does not reuse a last-ID token that cannot advance', async () => {
   assert.strictEqual(page.nextPaging, null);
 });
 
-test('keeps a positive digest cache lifetime when the server timeout is short', async () => {
+test('refreshes immediately when the server digest timeout is shorter than the renew window', async () => {
   const shortDigest = jsonResponse({
     FormDigestValue: 'digest-short',
     FormDigestTimeoutSeconds: 30,
   });
-  const { calls, client } = build([shortDigest, jsonResponse({ Row: [] })]);
+  const { calls, client } = build([
+    shortDigest,
+    jsonResponse({ Row: [] }),
+    shortDigest,
+    jsonResponse({ Row: [] }),
+  ]);
+
+  await client.listPage({});
+  await client.listPage({});
+
+  assert.strictEqual(calls.filter((call) => call.url.endsWith('/_api/contextinfo')).length, 2);
+});
+
+test('never caches a digest past a short server timeout', async () => {
+  const shortDigest = jsonResponse({
+    FormDigestValue: 'digest-short',
+    FormDigestTimeoutSeconds: 10,
+  });
+  const { calls, client } = build([
+    shortDigest,
+    jsonResponse({ Row: [] }),
+    shortDigest,
+    jsonResponse({ Row: [] }),
+  ]);
+
+  await client.listPage({});
+  await client.listPage({});
+
+  assert.strictEqual(calls.filter((call) => call.url.endsWith('/_api/contextinfo')).length, 2);
+});
+
+test('reuses a digest while the early-renew window is still open', async () => {
+  const digest90 = jsonResponse({
+    FormDigestValue: 'digest-90',
+    FormDigestTimeoutSeconds: 90,
+  });
+  const { calls, client } = build([digest90, jsonResponse({ Row: [] })]);
 
   await client.listPage({});
   await client.listPage({});

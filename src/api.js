@@ -13,10 +13,8 @@
   // literally freezes the panel for the whole wait; a minute is long enough to
   // clear ordinary throttling without stranding the user.
   const MAX_RETRY_AFTER_MS = 60_000;
-  // Keep a cached digest usable for at least this long even when the server
-  // reports a short FormDigestTimeoutSeconds (otherwise timeout-60 is ≤0 and
-  // every request re-fetches the digest).
-  const MIN_DIGEST_TTL_MS = 30_000;
+  const DEFAULT_DIGEST_TIMEOUT_SECONDS = 1800;
+  const DIGEST_RENEW_EARLY_SECONDS = 60;
 
   class ApiError extends Error {
     constructor(kind, message) {
@@ -51,12 +49,7 @@
         }
 
         digest = body.FormDigestValue;
-        // Renew a minute early rather than racing the expiry, but never cache
-        // for a non-positive duration.
-        const timeoutSeconds = Number(body.FormDigestTimeoutSeconds) || 1800;
-        const ttlMs = Math.max((timeoutSeconds - 60) * 1000, MIN_DIGEST_TTL_MS);
-
-        digestExpiresAt = Date.now() + ttlMs;
+        digestExpiresAt = Date.now() + digestTtlMs(body.FormDigestTimeoutSeconds);
 
         return digest;
       }
@@ -160,6 +153,24 @@
       };
     },
   };
+
+  // Cache a digest only for the server's remaining lifetime, renewing a
+  // minute early. A floor above that lifetime would keep an expired digest
+  // in play; when the server TTL is already inside the renew window, the
+  // next request fetches a fresh digest instead.
+  function digestTtlMs(timeoutSeconds) {
+    const parsed = Number(timeoutSeconds);
+    let serverSeconds = DEFAULT_DIGEST_TIMEOUT_SECONDS;
+
+    if (Number.isFinite(parsed)) {
+      serverSeconds = parsed > 0 ? parsed : 0;
+    }
+
+    const serverTtlMs = serverSeconds * 1000;
+    const earlyMs = Math.max(serverTtlMs - DIGEST_RENEW_EARLY_SECONDS * 1000, 0);
+
+    return Math.min(earlyMs, serverTtlMs);
+  }
 
   function fallbackPaging(rows, paging, pageSize) {
     if (!pageSize || !rows || rows.length < pageSize) return null;
